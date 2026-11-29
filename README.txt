@@ -118,32 +118,19 @@ directly in our GitHub repository under Full_Dataset/:
    - Train ratios evaluated: 50%, 80%
    - GitHub Repository Dataset Link:
      https://github.com/Deepak-Anuragi/BTP/tree/main/Full_Dataset/UCM
-   - Official Dataset Link:
-     http://weegee.vision.ucmerced.edu/datasets/landuse.html
-   - Public / Kaggle Download Link:
-     https://www.kaggle.com/datasets/apollo2506/landuse-scene-classification
-
+   
 2. Aerial Image Dataset (AID)
    - Specs: 10,000 images, 30 classes (220 to 420 images/class), 600x600 resolution
    - Train ratios evaluated: 20%, 50%
    - GitHub Repository Dataset Link:
      https://github.com/Deepak-Anuragi/BTP/tree/main/Full_Dataset/AID
-   - Official Dataset Link (CAPTAIN Group, Wuhan University):
-     https://captain-whu.github.io/AID/
-   - Public / Kaggle Download Link:
-     https://www.kaggle.com/datasets/jiayuanchengala/aid-scene-classification
-
+  
 3. NWPU-RESISC45 Dataset (NWPU)
    - Specs: 31,500 images, 45 classes (700 images/class), 256x256 resolution
    - Train ratios evaluated: 10%, 20%
    - GitHub Repository Dataset Link:
      https://github.com/Deepak-Anuragi/BTP/tree/main/Full_Dataset/NWPU
-   - Official Benchmark Reference:
-     https://arxiv.org/abs/1703.00121 (G. Cheng et al., Proc. IEEE)
-   - Public / Kaggle Download Link:
-     https://www.kaggle.com/datasets/gpiosenka/aerial-scene-classification-resisc45
-   - Public / Hugging Face Repository:
-     https://huggingface.co/datasets/blanchon/NWPU-RESISC45
+   
 
 Expected Directory Layout:
   <PROJECT_ROOT>/Full_Dataset/UCM/<class>/*.tif
