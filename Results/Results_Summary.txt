@@ -1,0 +1,51 @@
+================================================================================
+CAPS-Net EXPERIMENTAL RESULTS & BENCHMARKS SUMMARY
+================================================================================
+
+1. MAIN RESULTS: FINAL-EPOCH OVERALL ACCURACY (OA %) - MEAN +- STD (3 SEEDS)
+--------------------------------------------------------------------------------
+Setting      | Paper (MMPC)     | MMPC (Ours)      | + Cosine         | CAPS-Net         | Gain over MMPC
+--------------------------------------------------------------------------------
+UCM 50%      | 98.86 +- 0.17    | 97.30 +- 0.70    | 98.13 +- 0.65    | 98.03 +- 0.55    | +0.73         
+UCM 80%      | 99.78 +- 0.12    | 98.10 +- 0.48    | 99.13 +- 0.36    | 98.97 +- 0.36    | +0.87         
+AID 20%      | 95.38 +- 0.20    | 92.43 +- 0.17    | 94.33 +- 0.09    | 94.56 +- 0.16    | +2.13         
+AID 50%      | 97.52 +- 0.13    | 94.11 +- 0.55    | 96.22 +- 0.45    | 96.40 +- 0.25    | +2.29         
+NWPU 10%     | 92.75 +- 0.19    | 87.50 +- 0.49    | 90.99 +- 0.27    | 91.18 +- 0.23    | +3.68         
+NWPU 20%     | 94.88 +- 0.15    | 89.66 +- 0.25    | 93.23 +- 0.17    | 93.42 +- 0.07    | +3.76         
+
+2. ABLATION STUDY ON NWPU-RESISC45 (10% RATIO)
+--------------------------------------------------------------------------------
+Variant          | Description                      | Final OA %   | Stage 1 OA   | Stage 4 OA  
+--------------------------------------------------------------------------------
+A_resnet50       | Plain ResNet-50 baseline         | 82.50        | N/A          | 82.50       
+B_mm             | Multigranularity views, no CL    | 88.52        | 67.57        | 88.13       
+C_pl             | CL on 4 intact views             | 89.35        | 78.04        | 87.23       
+D_mmpc_full      | Reproduced MMPC-Net              | 87.50        | 67.88        | 85.81       
+D_cos            | MMPC-Net + Cosine Schedule       | 90.99        | 71.54        | 91.19       
+G_caps_full      | CAPS-Net (Cosine + ICS)          | 91.18        | 78.01        | 91.13       
+
+3. STATISTICAL SIGNIFICANCE TESTS (PAIRED T-TEST & WILCOXON SIGNED-RANK)
+--------------------------------------------------------------------------------
+loaded 57 FULL runs; alpha = 0.05; H0: mean paired difference = 0
+
+=== CAPS-Net vs reproduced MMPC-Net:  G_caps_full  minus  D_mmpc_full  (final-epoch OA, percentage points) ===
+setting    per-seed diff               mean     sd    t(2)       p  p_Holm  sig
+UCM 50%    +0.67, +0.57, +0.95        +0.73   0.20    6.38  0.0237  0.0474  yes
+UCM 80%    +1.43, +0.71, +0.48        +0.87   0.50    3.05  0.0927  0.0927  no
+AID 20%    +2.27, +2.01, +2.09        +2.13   0.14   27.22  0.0013  0.0067  yes
+AID 50%    +2.08, +2.10, +2.70        +2.29   0.35   11.27  0.0078  0.0233  yes
+NWPU 10%   +3.40, +3.93, +3.71        +3.68   0.26   24.13  0.0017  0.0069  yes
+NWPU 20%   +3.91, +3.86, +3.52        +3.76   0.21   30.54  0.0011  0.0064  yes
+pooled 18 pairs: mean +2.24; 18 positive, 0 negative, 0 tied; Wilcoxon W = 0, p = 7.63e-06  -> reject H0
+
+=== CAPS-Net vs cosine-only control (effect of ICS):  G_caps_full  minus  D_cos  (final-epoch OA, percentage points) ===
+setting    per-seed diff               mean     sd    t(2)       p  p_Holm  sig
+UCM 50%    -0.19, -0.19, +0.10        -0.10   0.16   -1.00  0.4227  0.6181  no
+UCM 80%    +0.00, -0.24, -0.24        -0.16   0.14   -2.00  0.1835  0.5505  no
+AID 20%    +0.29, +0.24, +0.15        +0.22   0.07    5.60  0.0304  0.1827  no
+AID 50%    +0.00, +0.10, +0.44        +0.18   0.23    1.35  0.3091  0.6181  no
+NWPU 10%   +0.13, +0.11, +0.31        +0.18   0.11    2.92  0.1002  0.4440  no
+NWPU 20%   +0.08, +0.29, +0.23        +0.20   0.11    3.13  0.0888  0.4440  no
+pooled 18 pairs: mean +0.09; 12 positive, 4 negative, 2 tied; Wilcoxon W = 38, p = 1.21e-01  -> keep H0
+
+================================================================================

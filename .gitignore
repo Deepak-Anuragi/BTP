@@ -1,5 +1,20 @@
 # Archives
 *.zip
+!IEEE_Paper_Overleaf.zip
+!Presentation_Overleaf.zip
+
+# Large binary caches and model weights (exceed GitHub size limits)
+*.npy
+*.pth
+*.pt
+*.h5
+*.ckpt
+
+# Python and Jupyter caches
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
 
 # OS generated files
 Thumbs.db

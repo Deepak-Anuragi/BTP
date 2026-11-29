@@ -1,0 +1,470 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+% ---- packages added for this paper (all available on Overleaf) ----
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing}
+\definecolor{mmpcblue}{HTML}{2A78D6}
+\definecolor{capsgreen}{HTML}{1BAF7A}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\graphicspath{{figures/}}
+\newcommand{\pmsd}[2]{#1\,$\pm$\,#2}
+% ---- clickable citations: [n] is a blue link to the n-th reference ----
+% (load hyperref last; figure/table/equation/section references are also
+%  clickable but stay black -- set linkcolor=blue to colour them too)
+\usepackage[colorlinks=true,citecolor=blue,linkcolor=black,urlcolor=blue,bookmarks=true]{hyperref}
+\hypersetup{pdftitle={CAPS-Net: A Consistency-Aware Progressive Supervision Network for Remote Sensing Image Scene Classification},
+  pdfsubject={Remote sensing image scene classification},
+  pdfkeywords={contrastive learning, deep supervision, multigranularity learning, remote sensing scene classification, reproducibility}}
+\begin{document}
+
+\title{CAPS-Net: A Consistency-Aware Progressive Supervision Network for Remote Sensing Image Scene Classification}
+
+% ======================================================================
+% AUTHORS: replace the placeholders below with the real names, departments,
+% institution, city/country and e-mail/ORCID. Delete unused blocks.
+% ======================================================================
+\author{\IEEEauthorblockN{1\textsuperscript{st} Given Name Surname}
+\IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
+\textit{name of organization (of Aff.)}\\
+City, Country \\
+email address or ORCID}
+\and
+\IEEEauthorblockN{2\textsuperscript{nd} Given Name Surname}
+\IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
+\textit{name of organization (of Aff.)}\\
+City, Country \\
+email address or ORCID}
+\and
+\IEEEauthorblockN{3\textsuperscript{rd} Given Name Surname}
+\IEEEauthorblockA{\textit{dept. name of organization (of Aff.)} \\
+\textit{name of organization (of Aff.)}\\
+City, Country \\
+email address or ORCID}
+}
+
+\maketitle
+
+\begin{abstract}
+Multigranularity progressive contrastive learning, as in MMPC-Net, trains shallow network stages on shuffled image patches and links adjacent stages with a contrastive loss, yet its shallow classifiers never see an intact image during training although they vote on intact images at test time. We propose CAPS-Net, a consistency-aware progressive supervision network for remote sensing image scene classification. CAPS-Net keeps the multigranularity views and the progressive contrastive loss, adds intact-view consistency supervision, which also trains the shallow classification heads on intact-image features that the network already computes, and anneals the learning rate with a cosine schedule. Both components improved accuracy on validation data drawn from the training set, and the inference network is identical to that of MMPC-Net. We compare CAPS-Net with a documented reimplementation of MMPC-Net on six settings of the UC Merced, AID, and NWPU-RESISC45 datasets, with three random splits each and final-epoch accuracy reported without model selection on test data. CAPS-Net improves overall accuracy in all 18 paired runs, by 0.73 to 3.76 points on average per setting, and an exact Wilcoxon signed-rank test gives a p-value below 0.0001. A schedule-only control attributes most of this gain to the learning-rate schedule, while intact-view supervision raises first-stage accuracy by 4 to 8 points and adds about 0.2 points to the fused prediction on AID and NWPU-RESISC45. Our baseline and CAPS-Net remain 1.56 to 5.25 and 0.81 to 1.57 points, respectively, below the accuracies published for MMPC-Net. Every reported number is regenerated from the logged runs by an accompanying script.
+\end{abstract}
+
+\begin{IEEEkeywords}
+contrastive learning, deep supervision, multigranularity learning, remote sensing scene classification, reproducibility
+\end{IEEEkeywords}
+
+% ======================================================================
+\section{Introduction}
+% ======================================================================
+Remote sensing image scene classification (RSISC) assigns a semantic label, such as airport, farmland, or dense residential area, to an aerial or satellite image patch. It supports land-use mapping, urban planning, and disaster assessment, and it is a standard test bed for learning representations of overhead imagery~\cite{cheng2017nwpu,cheng2020survey}. Two properties make the task difficult. Images of one class can look very different because of scale, viewing angle, and season, while images of different classes can share most of their content; a dense and a medium residential area, for example, differ mainly in how closely the same kinds of buildings are packed.
+
+Convolutional neural networks (CNNs) pretrained on ImageNet and fine-tuned on scene data are the usual starting point~\cite{nogueira2017,he2016resnet}. Later work added multiscale feature fusion~\cite{chen2023efcomff}, context and attention modules~\cite{deng2022cfdnn,wang2022ranet,hou2023csca}, generative data augmentation~\cite{ma2022gan}, graph reasoning~\cite{yang2023sagn}, and transformer backbones~\cite{liu2021swin,tang2022emtcal}. Contrastive learning, which pulls together the embeddings of two views of one image and pushes apart the embeddings of different images~\cite{chen2020simclr,he2020moco}, has also been adapted to scene classification~\cite{zhao2023emsc,geng2023fbcl}.
+
+MMPC-Net~\cite{li2024mmpc} combines these ideas. It cuts each training image into $8\times8$, $4\times4$, and $2\times2$ grids of shuffled patches, sends each view through a different depth of a shared ResNet-50, supervises every stage with its own classifier, and adds a contrastive loss between the embeddings of adjacent stages. At test time the four classifiers are averaged. The published accuracies are among the best reported on the three common benchmarks. The design nevertheless leaves two problems open. The shallow classifiers are trained only on shuffled patches, yet at test time they classify intact images and receive the same weight as the deepest classifier; in our experiments the first-stage classifier is 7.6 to 17.6 points less accurate than the fourth. In addition, with a constant learning rate the test accuracy peaks early in training and then drifts downward.
+
+We propose the consistency-aware progressive supervision network (CAPS-Net) to address both problems. CAPS-Net keeps the multigranularity views and the progressive contrastive loss and adds intact-view consistency supervision (ICS): the intact image, which the network already processes for its deepest stage, also supervises the shallow classification heads, so that every head learns from the kind of input it receives at test time. CAPS-Net is trained with a cosine-annealed learning rate. Neither component changes the network used at inference.
+
+A fair evaluation also needs a faithful baseline, and the description of MMPC-Net leaves several decisions open. It states a learning rate of 0.001 for Adam but not whether the pretrained backbone uses it; it does not give the contrastive temperature, the stage weights, or the augmentation probabilities; its classification loss, read literally, is minimized by predicting every class with probability one; and it does not say whether the reported accuracy comes from the last epoch or from the best of several evaluations on the test set. Gaps of this kind matter because small protocol choices can shift accuracy by more than the improvements being claimed~\cite{pineau2021}. We therefore reimplemented MMPC-Net with every open decision documented and chosen on validation data, and we compare CAPS-Net with it on identical splits.
+
+This paper makes three contributions.
+\begin{itemize}
+\item CAPS-Net, a multigranularity progressive contrastive network with intact-view consistency supervision and a cosine-annealed learning rate, whose inference network is the same as that of MMPC-Net (Section~\ref{sec:caps}).
+\item A documented reimplementation of MMPC-Net that serves as the baseline. Each of its design decisions is labeled as stated, ambiguous, or unspecified in the original paper, and each open value is chosen on a validation split taken from the training data, never on the test set (Section~\ref{sec:mmpc}).
+\item An evaluation on six standard settings with three random splits each, reported at the final epoch, with paired comparisons on identical splits, a schedule-only control, and nonparametric significance tests that separate the contributions of the two components (Sections~\ref{sec:setup} and~\ref{sec:results}).
+\end{itemize}
+
+Section~\ref{sec:related} reviews related work, Section~\ref{sec:mmpc} describes the baseline and its open details, Section~\ref{sec:caps} presents CAPS-Net, Section~\ref{sec:setup} describes the experimental setup, Section~\ref{sec:results} reports the results, Section~\ref{sec:limits} discusses limitations, and Section~\ref{sec:conclusion} concludes the paper.
+
+% ======================================================================
+\section{Related Work}\label{sec:related}
+% ======================================================================
+\subsection{Scene Classification Networks}
+Fine-tuned ImageNet CNNs improved markedly on hand-crafted features on UCM, AID, and NWPU-RESISC45~\cite{nogueira2017,xia2017aid,cheng2017nwpu}. Later CNN designs target the variation of scale and context in overhead scenes: EFCOMFF-Net fuses multiscale features with enhanced correlation~\cite{chen2023efcomff}, CFDNN combines global and context features~\cite{deng2022cfdnn}, RANet builds on relation attention~\cite{wang2022ranet}, CSCA-Net applies contextual spatial and channel attention~\cite{hou2023csca}, and MGS-Net separates features through multistage self-guidance~\cite{wang2023mgs}. Ma \textit{et al.}~\cite{ma2022gan} grow a generative adversarial network progressively to synthesize labeled samples. Graph networks such as SAGN~\cite{yang2023sagn} and transformers such as Swin Transformer~\cite{liu2021swin} and EMTCAL~\cite{tang2022emtcal} capture longer-range context.
+
+\subsection{Contrastive Learning}
+SimCLR~\cite{chen2020simclr} and MoCo~\cite{he2020moco} learn representations by matching two augmented views of an image against many negatives. Supervised contrastive learning~\cite{khosla2020supcon} treats images of the same class as additional positives, so that same-class samples are not pushed apart. In remote sensing, contrastive objectives have been built on interactions among multiple samples~\cite{zhao2023emsc} and on the separation of foreground and background regions~\cite{geng2023fbcl}.
+
+\subsection{Multigranularity and Progressive Training}
+Destruction and construction learning~\cite{chen2019dcl} and progressive multigranularity (PMG) training~\cite{du2020pmg} shuffle image patches so that a network must rely on local detail. PMG pairs finer jigsaw granularity with shallower stages, each with its own classifier, in the spirit of deeply supervised networks~\cite{lee2015dsn}. MMPC-Net~\cite{li2024mmpc} transfers this design to remote sensing and links the stages with a contrastive loss. CAPS-Net builds on this design and adds supervision that targets the mismatch between the shuffled views seen during training and the intact image seen at test time.
+
+% ======================================================================
+\section{Baseline: MMPC-Net and Its Open Details}\label{sec:mmpc}
+% ======================================================================
+\subsection{Formulation}
+Let $I$ be a training image with label $y\in\{1,\dots,K\}$. MMPC-Net builds four views (Figs.~\ref{fig:arch} and~\ref{fig:views}). For $s=1,2,3$ the image is divided into a $g_s\times g_s$ grid with $(g_1,g_2,g_3)=(8,4,2)$, the patches are randomly permuted, and the result is augmented by a random transform $T_s$; the fourth view is the augmented intact image:
+\begin{equation}
+P_s = T_s\big(\Pi_{g_s}(I)\big),\ s=1,2,3, \qquad P_4 = T_4(I),
+\label{eq:views}
+\end{equation}
+where $\Pi_g$ shuffles the patches of a $g\times g$ grid. A ResNet-50~\cite{he2016resnet} with a stem and four residual stages $\mathrm{Res}_1,\dots,\mathrm{Res}_4$ is shared by all views, but view $s$ is forwarded only up to stage $s$:
+\begin{equation}
+F_s = \mathrm{Res}_s\circ\cdots\circ\mathrm{Res}_1\circ\mathrm{Stem}(P_s).
+\label{eq:feat}
+\end{equation}
+Each stage has a classification head $h_s$ and a projection head $g_s$, giving logits $v_s=h_s(F_s)\in\mathbb{R}^K$ and an embedding $z_s=g_s(F_s)\in\mathbb{R}^d$. The classification loss is $\mathcal{L}^s_{\mathrm{CE}}=-\log\mathrm{softmax}(v_s)_y$. For a mini-batch of $b$ images, the contrastive loss between stages $s$ and $s+1$ is the NT-Xent loss of SimCLR~\cite{chen2020simclr} computed on the $2b$ embeddings $\{z_s^i\}\cup\{z_{s+1}^i\}$, in which $z_s^i$ and $z_{s+1}^i$ form a positive pair and the other $2b-2$ embeddings act as negatives:
+\begin{equation}
+\ell(a,p) = -\log\frac{\exp\big(\cos(a,p)/\tau\big)}{\sum_{e\neq a}\exp\big(\cos(a,e)/\tau\big)},
+\label{eq:ntxent}
+\end{equation}
+\begin{equation}
+\mathcal{L}^{s}_{\mathrm{CL}} = \frac{1}{2b}\sum_{i=1}^{b}\Big[\ell\big(z_s^i,z_{s+1}^i\big)+\ell\big(z_{s+1}^i,z_s^i\big)\Big],\quad s=1,2,3,
+\label{eq:cl}
+\end{equation}
+where $\tau$ is the temperature, the sum in~\eqref{eq:ntxent} runs over all $2b$ embeddings except $a$, and $\mathcal{L}^{4}_{\mathrm{CL}}=\mathcal{L}^{1}_{\mathrm{CL}}+\mathcal{L}^{2}_{\mathrm{CL}}+\mathcal{L}^{3}_{\mathrm{CL}}$. The stage objectives and the total loss are
+\begin{equation}
+\mathcal{L}^{s}_{\mathrm{PL}} = \mathcal{L}^{s}_{\mathrm{CE}} + \lambda_s\mathcal{L}^{s}_{\mathrm{CL}}, \qquad \mathcal{L}_{\mathrm{MMPC}}=\sum_{s=1}^{4}\mathcal{L}^{s}_{\mathrm{PL}}.
+\label{eq:mmpc}
+\end{equation}
+At test time the intact image passes once through the full backbone, every head reads its own stage, and the class probabilities are averaged:
+\begin{equation}
+\hat{y} = \arg\max_{c}\ \frac{1}{4}\sum_{s=1}^{4}\mathrm{softmax}\big(h_s(F_s(I))\big)_c .
+\label{eq:infer}
+\end{equation}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\footnotesize, >={Stealth[length=1.6mm,width=1.3mm]}, line width=0.5pt,
+  stage/.style={draw=black!55, rounded corners=1.2pt, fill=black!6, minimum width=8.5mm, minimum height=5mm, inner sep=1pt},
+  head/.style={draw=mmpcblue!80!black, rounded corners=1.2pt, fill=mmpcblue!10, minimum width=7mm, minimum height=4.6mm, inner sep=1pt},
+  proj/.style={draw=black!55, rounded corners=1.2pt, fill=white, minimum width=7mm, minimum height=4.6mm, inner sep=1pt},
+  ics/.style={draw=capsgreen!80!black, rounded corners=1.2pt, fill=capsgreen!12, inner sep=2.5pt, align=center},
+  note/.style={font=\scriptsize, text=black!75, align=left},
+]
+\def\xv{0}\def\xs{1.55}\def\dx{1.2}\def\xj{7.65}\def\xh{8.45}\def\xp{9.75}\def\dy{1.05}
+\foreach \r/\g/\name in {1/8/{8$\times$8 shuffle},2/4/{4$\times$4 shuffle},3/2/{2$\times$2 shuffle},4/1/{intact view}} {
+  \pgfmathsetmacro{\y}{-(\r-1)*\dy}
+  \node[draw=black!60, minimum size=7mm, inner sep=0pt, fill=black!10] (v\r) at (\xv,\y) {};
+  \ifnum\g>1
+    \pgfmathsetmacro{\st}{7/\g}
+    \foreach \k in {1,...,\numexpr\g-1\relax} {
+      \draw[black!50, line width=0.25pt] ($(v\r.south west)+(\k*\st mm,0)$) -- ($(v\r.north west)+(\k*\st mm,0)$);
+      \draw[black!50, line width=0.25pt] ($(v\r.south west)+(0,\k*\st mm)$) -- ($(v\r.south east)+(0,\k*\st mm)$);
+    }
+  \fi
+  \node[note, anchor=east, align=right] at ($(v\r.west)+(-0.06,0)$) {$P_{\r}$\\[-1pt]\name};
+  \node[stage] (st\r) at (\xs,\y) {Stem};
+  \draw[->] (v\r.east) -- node[above, font=\tiny, text=black!60]{$T_{\r}$} (st\r.west);
+  \foreach \s in {1,...,\r} { \node[stage] (L\r\s) at (\xs+\s*\dx,\y) {Res$_{\s}$}; }
+  \draw[->] (st\r.east) -- (L\r1.west);
+  \ifnum\r>1 \foreach \s [evaluate=\s as \sp using int(\s-1)] in {2,...,\r} { \draw[->] (L\r\sp.east) -- (L\r\s.west); } \fi
+  \node[head] (h\r) at (\xh,\y+0.25) {$h_{\r}$};
+  \node[proj] (g\r) at (\xp,\y-0.25) {$g_{\r}$};
+  \draw (L\r\r.east) -- node[pos=0, above right, font=\scriptsize, text=black!75, inner sep=1.5pt]{$F_{\r}$} (\xj,\y);
+  \draw[->, rounded corners=2pt] (\xj,\y) |- (h\r.west);
+  \draw[->, rounded corners=2pt] (\xj,\y) |- (g\r.west);
+  \node[anchor=west, inner sep=1pt] (ce\r) at ($(h\r.east)+(0.14,0)$) {$\mathcal{L}^{\r}_{\mathrm{CE}}$};
+  \draw[->] (h\r.east) -- (ce\r.west);
+  \node[anchor=west, inner sep=1pt] (z\r) at ($(g\r.east)+(0.14,0)$) {$z_{\r}$};
+  \draw[->] (g\r.east) -- (z\r.west);
+}
+\draw[decorate, decoration={brace, amplitude=3pt}, black!60] ($(st1.north west)+(0,0.13)$) -- ($(\xs+4*\dx,0.38)+(0.43,0)$)
+  node[midway, above=3pt, note, align=center]{ResNet-50 with weights shared by all views; view $P_s$ is forwarded only up to stage $s$};
+\foreach \a/\b in {1/2,2/3,3/4} {
+  \draw[<->, mmpcblue!85!black, line width=0.6pt] ($(z\a.east)+(0.03,0)$) to[out=0,in=0, looseness=1.7]
+     node[right, font=\scriptsize, text=mmpcblue!85!black]{$\mathcal{L}^{\a}_{\mathrm{CL}}$} ($(z\b.east)+(0.03,0)$);
+}
+\node[ics, anchor=north, text width=60mm] (icsbox) at ($(L42.south)+(0,-0.5)$)
+   {\textcolor{capsgreen!60!black}{\textbf{ICS (CAPS-Net):}} heads $h_1,h_2,h_3$ also classify the intact-view features $F^{\mathrm{int}}_1,F^{\mathrm{int}}_2,F^{\mathrm{int}}_3$ of this same pass (losses $\mathcal{L}^{k}_{\mathrm{ICS}}$; no extra forward pass)};
+\foreach \s in {1,2,3} { \draw[->, capsgreen!80!black, line width=0.65pt] (L4\s.south) -- (L4\s.south |- icsbox.north); }
+\node[note, anchor=north west, text width=44mm] at ($(\xj,-3.0)+(-0.35,-0.55)$)
+   {\textbf{Test time:} one pass of the intact image through Stem--Res$_4$; the softmax outputs of $h_1$--$h_4$ are averaged; $g_1$--$g_4$ are discarded.};
+\end{tikzpicture}}
+\caption{Training graph of the proposed CAPS-Net. The multigranularity views, truncated backbone, stage heads, and progressive contrastive losses follow MMPC-Net~\cite{li2024mmpc} as implemented here; the intact-view consistency supervision (ICS) of CAPS-Net is shown in green. Each view $P_s$ is augmented independently ($T_s$) and forwarded through the shared backbone only up to stage $s$. Every stage feature $F_s$ feeds a classification head $h_s$ (cross-entropy) and a projection head $g_s$; the progressive contrastive losses $\mathcal{L}^{s}_{\mathrm{CL}}$ connect adjacent stages. ICS reuses the shallow features of the intact view to train $h_1$--$h_3$ on the kind of input they receive at test time.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_views}
+\caption{The four training views of one UCM image (class \textit{baseball diamond}). The white lines mark the patch grid; each view is further augmented independently before entering the backbone.}
+\label{fig:views}
+\end{figure}
+
+\subsection{Ambiguities and How We Resolved Them}
+Table~\ref{tab:audit} lists every decision that the original description does not settle. Each is labeled as stated, ambiguous (the text admits more than one reading), or unspecified. Ambiguous and unspecified items that could plausibly change the result were decided on validation data (Section~\ref{sec:selection}); unless an alternative improved validation accuracy by at least 0.3 points, the literal or default reading was kept. Three items need comment. First, Adam with a learning rate of $10^{-3}$ on every layer moves each pretrained weight by roughly the learning rate per step, regardless of the gradient scale, which quickly overwrites ImageNet features; PMG~\cite{du2020pmg}, on which MMPC-Net builds, uses a ten times smaller rate for the backbone. Second, the original classification loss applies a sigmoid and keeps only the positive-class term of the cross-entropy, which is minimized by driving every output to one; we use the softmax cross-entropy and tested a per-class binary cross-entropy on validation. Third, the dashed blocks labeled as frozen layers in the original architecture figure coincide with the deeper stages that a shallow view never reaches, so we implement them as the truncated forward pass~\eqref{eq:feat} and tested freezing the stem and first stage as the alternative reading.
+
+\begin{table*}[!t]
+\caption{Design Decisions Needed to Reimplement MMPC-Net}
+\label{tab:audit}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}L{0.135\textwidth}L{0.245\textwidth}L{0.085\textwidth}L{0.48\textwidth}@{}}
+\toprule
+\textbf{Item} & \textbf{Original description~\cite{li2024mmpc}} & \textbf{Status} & \textbf{Our implementation (how decided)} \\
+\midrule
+Backbone learning rate & Adam, learning rate 0.001, weight decay 0.0005 & Ambiguous & $10^{-3}$ for heads, $10^{-4}$ for the backbone (validation: 77.94\%\,$\rightarrow$\,86.67\%) \\
+View-to-stage order & 8$\times$8, 4$\times$4, 2$\times$2 grids and global view & Ambiguous & 8$\times$8$\rightarrow$stage 1, 4$\times$4$\rightarrow$2, 2$\times$2$\rightarrow$3, intact$\rightarrow$4 (reverse order rejected on validation) \\
+Classification loss & Sigmoid output, positive-class cross-entropy & Ambiguous & Softmax cross-entropy (sigmoid binary cross-entropy rejected on validation) \\
+Fusion at test time & Average of the stage outputs & Ambiguous & Average of softmax probabilities~\eqref{eq:infer}; logit averaging logged as a diagnostic \\
+``Frozen'' layers & Dashed blocks in the architecture figure & Ambiguous & Truncated forward pass, nothing frozen (freezing stem and stage 1 rejected on validation) \\
+Update scheme & Trained jointly end to end & Stated & One optimizer step on the summed loss~\eqref{eq:mmpc} \\
+Temperature $\tau$ & Not given & Unspecified & 0.5 (0.1 rejected on validation) \\
+Stage weights $\lambda_s$ & Small in shallow, large in deep stages & Unspecified & $(0.01, 0.03, 0.05, 0.1)$, chosen over $(0.1, 0.3, 0.5, 0.7)$ on validation \\
+Heads & Conv--Conv--Linear; two linear layers with ReLU & Partly stated & $h_s$: 1$\times$1 conv to $\min(C/2,512)$ channels, 3$\times$3 conv, each with BatchNorm and ReLU, global pooling, linear. $g_s$: global pooling, linear, ReLU, linear to $d=128$ \\
+Augmentation & Flip, Gaussian blur, brightness, contrast, grayscale & Partly stated & Flip $p=0.5$; brightness and contrast $\pm0.4$ with $p=0.8$; grayscale $p=0.2$; blur $p=0.5$, $\sigma\in[0.1,2]$; applied to every view independently \\
+Input size, batch & Not given; batch 32 with 62 negatives & Unspecified / stated & $224\times224$ pixels; batch 32, incomplete last batch dropped \\
+BatchNorm statistics & Not given & Unspecified & Updated during training (frozen statistics rejected on validation) \\
+Learning-rate schedule & Not mentioned & Unspecified & Constant for MMPC-Net; cosine annealing in CAPS-Net (Section~\ref{sec:caps}) \\
+Reported epoch, runs & Not given & Unspecified & Final epoch as headline, best epoch reported separately; three seeds, each with its own split \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ======================================================================
+\section{Proposed Method: CAPS-Net}\label{sec:caps}
+% ======================================================================
+\subsection{Motivation}
+The reproduced runs (Section~\ref{sec:results}) expose two weaknesses of MMPC-Net that its original description does not discuss. The first is a mismatch between training and test inputs. Heads $h_1$, $h_2$, and $h_3$ are trained only on features of shuffled views, yet~\eqref{eq:infer} evaluates them on features of the intact image. In our runs the first-stage head reaches only 69.75\% to 89.92\% overall accuracy on intact test images, 7.6 to 17.6 points below the fourth-stage head, and it still receives a quarter of the weight in the average. The second is late-training drift. With a constant learning rate, test accuracy on AID at 50\% and on NWPU-RESISC45 peaks between epochs 15 and 90 and then declines, so that the final-epoch accuracy is 0.76 to 1.93 points below the best evaluated epoch across the six settings (Fig.~\ref{fig:curves}).
+
+\subsection{Intact-View Consistency Supervision}
+The stage-4 branch already computes the intact-view features $F^{\mathrm{int}}_1$, $F^{\mathrm{int}}_2$, and $F^{\mathrm{int}}_3$ on its way to $F_4$ (Fig.~\ref{fig:arch}). ICS reuses them and trains the shallow heads to classify these features as well:
+\begin{equation}
+\mathcal{L}^{k}_{\mathrm{ICS}} = -\log\mathrm{softmax}\big(h_k(F^{\mathrm{int}}_k)\big)_y, \qquad k=1,2,3.
+\label{eq:ics}
+\end{equation}
+Because each head is shared between the shuffled and the intact input, it learns both from the local evidence that patch shuffling forces it to use and from the spatial layout that it will see at test time. The gradients of~\eqref{eq:ics} also reach the backbone stages $\mathrm{Res}_1$ to $\mathrm{Res}_k$ through the intact view. ICS needs no additional backbone pass; its cost is three head evaluations and their gradients.
+
+\subsection{Cosine-Annealed Learning Rate}
+MMPC-Net uses no schedule. CAPS-Net anneals the learning rate of both parameter groups with a cosine schedule~\cite{loshchilov2017sgdr}, a common default for fine-tuning image classifiers~\cite{he2019bag}:
+\begin{equation}
+\eta(e) = \eta_0\cdot\tfrac{1}{2}\big[1+\cos(\pi e/E)\big],\qquad e=0,\dots,E-1,
+\label{eq:cos}
+\end{equation}
+where $E=200$ epochs and $\eta_0$ is $10^{-3}$ for the heads and $10^{-4}$ for the backbone. To separate the effect of the schedule from that of ICS, we also train MMPC-Net with~\eqref{eq:cos} alone and report it as a control.
+
+\subsection{Objective, Inference, and Cost}
+CAPS-Net minimizes
+\begin{equation}
+\mathcal{L}_{\mathrm{CAPS}} = \sum_{s=1}^{4}\Big(\mathcal{L}^{s}_{\mathrm{CE}}+\lambda_s\mathcal{L}^{s}_{\mathrm{CL}}\Big) + \beta\sum_{k=1}^{3}\mathcal{L}^{k}_{\mathrm{ICS}},
+\label{eq:caps}
+\end{equation}
+with $\beta=0.5$. Inference follows~\eqref{eq:infer} unchanged. For 45 classes the deployed network has 30.77\,M parameters, 23.51\,M in the ResNet-50 trunk and 7.26\,M in the four classification heads; the 6.07\,M parameters of the projection heads are used only during training.
+
+\subsection{Candidate Components That Were Not Retained}
+Besides ICS and the schedule, three further components were implemented and evaluated, and none of them was retained (Fig.~\ref{fig:selection}b). A patch position encoding (PRPE in our code) appends two coordinate channels that record where each pixel was located before shuffling, in the spirit of CoordConv~\cite{liu2018coordconv}; the coordinates are permuted and flipped together with the pixels, and the new input weights start at zero. A confusion-aware weighting of the contrastive negatives (CAPCL in our code) removes same-class negatives, as in supervised contrastive learning~\cite{khosla2020supcon}, and up-weights negatives from class pairs that the fourth head currently confuses, using an exponentially decayed confusion matrix. Uncertainty weighting replaces the fixed $\lambda_s$ by learned homoscedastic weights~\cite{kendall2018}. We did not use a plain learnable weight $\lambda_s=\mathrm{softplus}(\theta_s)$, because minimizing $\lambda_s\mathcal{L}^{s}_{\mathrm{CL}}$ with $\mathcal{L}^{s}_{\mathrm{CL}}>0$ drives $\lambda_s$ monotonically to zero.
+
+% ======================================================================
+\section{Experimental Setup}\label{sec:setup}
+% ======================================================================
+\subsection{Datasets}
+UC Merced Land Use (UCM)~\cite{yang2010ucm} contains 2\,100 aerial images of $256\times256$ pixels in 21 classes, 100 per class. The Aerial Image Dataset (AID)~\cite{xia2017aid} contains 10\,000 images of $600\times600$ pixels in 30 classes with 220 to 420 images per class. NWPU-RESISC45~\cite{cheng2017nwpu} contains 31\,500 images of $256\times256$ pixels in 45 classes, 700 per class. Following~\cite{li2024mmpc}, we use training ratios of 50\% and 80\% for UCM, 20\% and 50\% for AID, and 10\% and 20\% for NWPU-RESISC45, and the remaining images form the test set. Splits are stratified by class. Our copy of NWPU-RESISC45 was distributed in train and test folders, which we pooled before splitting so that the split depends only on the random seed. All images were resized once to $224\times224$ pixels with bilinear interpolation and stored as an 8-bit cache.
+
+\subsection{Evaluation Protocol}
+Every setting was run with seeds 0, 1, and 2. The seed fixes the initialization of the new layers, the order of the data, and the class-stratified split, so the three runs also differ in their training and test images. For a given seed, MMPC-Net, the schedule-only control, and CAPS-Net use the same split, which we verified with checksums of the split indices, so they can be compared pairwise. All models were trained for 200 epochs and evaluated on the test set every 5 epochs on UCM and AID and every 10 epochs on NWPU-RESISC45. The headline metric is the overall accuracy (OA), the percentage of correctly classified test images, of the fused prediction~\eqref{eq:infer} after the last epoch. Because the main runs hold out no validation data, the best OA over the evaluated epochs is selected on the test set and is therefore optimistic; we report it separately for comparison with work that may use it. We also report the average accuracy (AA), the mean of the per-class recalls, and the OA of each stage head. Results are given as mean\,$\pm$\,sample standard deviation over the three seeds.
+
+\subsection{Implementation Details}
+The code is written in PyTorch~\cite{paszke2019pytorch} and starts from the torchvision ImageNet~\cite{deng2009imagenet} weights of ResNet-50. We use Adam~\cite{kingma2015adam} with coupled L2 weight decay of $5\times10^{-4}$ and a batch size of 32, which gives 62 negatives per anchor, together with $d=128$, $\tau=0.5$, and $\lambda=(0.01,0.03,0.05,0.1)$. Training uses mixed precision~\cite{micikevicius2018} and a channels-last memory layout, and all augmentations and the patch shuffling are applied per sample on the GPU. All main runs were trained on a single NVIDIA Tesla T4 GPU in Google Colaboratory. Checkpoints store the model, optimizer, scheduler, gradient-scaler, and random-number-generator states every 10 minutes; a short synthetic test confirmed that a run interrupted and resumed from a checkpoint reproduces the per-epoch losses and learning rates of an uninterrupted run. GPU kernels were not forced to be deterministic, so repeated runs with the same seed can differ slightly.
+
+\subsection{Validation-Based Selection}\label{sec:selection}
+No test result was used to choose any setting. Selection proceeded in three steps. (i) \emph{Pipeline check.} A plain ResNet-50 trained for 30 epochs on UCM at a 50\% training ratio, with 20\% of the training images held out, reached 82.86\% validation OA with Adam at $10^{-3}$ on all layers, 96.19\% when the backbone rate was reduced tenfold, and 97.14\% with a standard SGD recipe (learning rate 0.01, momentum 0.9, weight decay $10^{-4}$, cosine schedule). The data and evaluation path were therefore sound, and the literal optimizer setting was the problem. (ii) \emph{MMPC-Net settings.} On NWPU-RESISC45 at a 10\% training ratio, 630 of the 3\,150 training images were held out, and the ambiguous and unspecified items of Table~\ref{tab:audit} were searched one at a time with 30-epoch runs. A change was kept only if it raised validation OA by at least 0.3 points, about two validation images. (iii) \emph{CAPS-Net components.} With the settings kept in step (ii) and the same 30-epoch runs, replacing the constant learning rate by the cosine schedule raised validation OA from 88.25\% to 89.84\%. Starting from this configuration, each candidate component was then added in turn under the same rule. Fig.~\ref{fig:selection} shows both searches.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig_selection}
+\caption{Validation-based selection on NWPU-RESISC45 at a 10\% training ratio (630 held-out training images, 30-epoch runs). Filled markers are kept settings; a change is kept only if it improves validation OA by at least 0.3 points over the current best. (a) Settings of MMPC-Net. (b) CAPS-Net components added to MMPC-Net with the cosine schedule.}
+\label{fig:selection}
+\end{figure}
+
+% ======================================================================
+\section{Results and Discussion}\label{sec:results}
+% ======================================================================
+\begin{table*}[!t]
+\caption{Overall Accuracy (\%) on the Six Benchmark Settings}
+\label{tab:main}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Method}} & \multicolumn{2}{c}{\textbf{UCM}} & \multicolumn{2}{c}{\textbf{AID}} & \multicolumn{2}{c}{\textbf{NWPU-RESISC45}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+ & Tr\,=\,50\% & Tr\,=\,80\% & Tr\,=\,20\% & Tr\,=\,50\% & Tr\,=\,10\% & Tr\,=\,20\% \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Published results, as reported in~\cite{li2024mmpc}}} \\
+CFDNN~\cite{deng2022cfdnn}      & \pmsd{97.65}{0.18} & \pmsd{98.62}{0.27} & \pmsd{94.56}{0.17} & \pmsd{96.56}{0.24} & \pmsd{91.17}{0.13} & \pmsd{93.83}{0.09} \\
+GAN~\cite{ma2022gan}            & \pmsd{97.54}{0.25} & \pmsd{98.58}{0.33} & \pmsd{94.51}{0.15} & \pmsd{96.45}{0.19} & \pmsd{91.06}{0.11} & \pmsd{93.63}{0.12} \\
+EMTCAL~\cite{tang2022emtcal}    & \pmsd{98.67}{0.16} & \pmsd{99.57}{0.28} & \pmsd{94.69}{0.14} & \pmsd{96.41}{0.23} & \pmsd{91.63}{0.19} & \pmsd{93.65}{0.12} \\
+RANet~\cite{wang2022ranet}      & \pmsd{97.80}{0.19} & \pmsd{99.27}{0.24} & \pmsd{92.71}{0.14} & \pmsd{95.31}{0.37} & \pmsd{88.13}{0.43} & \pmsd{91.77}{0.57} \\
+CSCA-Net~\cite{hou2023csca}     & \pmsd{98.82}{0.24} & \pmsd{99.76}{0.16} & \pmsd{94.67}{0.20} & \pmsd{96.83}{0.14} & \pmsd{91.27}{0.11} & \pmsd{93.72}{0.10} \\
+Swin-T~\cite{liu2021swin}       & \textbf{\pmsd{98.98}{0.18}} & \pmsd{99.46}{0.11} & \pmsd{94.56}{0.14} & \pmsd{96.92}{0.12} & \pmsd{90.84}{0.09} & \pmsd{93.18}{0.15} \\
+MGS-Net~\cite{wang2023mgs}      & -- & \pmsd{99.76}{0.14} & \textbf{\pmsd{95.46}{0.21}} & \pmsd{97.18}{0.16} & \pmsd{92.40}{0.16} & \pmsd{94.57}{0.12} \\
+SAGN~\cite{yang2023sagn}        & \pmsd{98.13}{0.12} & \textbf{\pmsd{99.82}{0.12}} & \pmsd{95.17}{0.12} & \pmsd{96.77}{0.18} & \pmsd{91.73}{0.18} & \pmsd{93.49}{0.10} \\
+MMPC-Net~\cite{li2024mmpc}      & \pmsd{98.86}{0.17} & \pmsd{99.78}{0.12} & \pmsd{95.38}{0.20} & \textbf{\pmsd{97.52}{0.13}} & \textbf{\pmsd{92.75}{0.19}} & \textbf{\pmsd{94.88}{0.15}} \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Our runs, final epoch (no test-set selection), three random splits}} \\
+MMPC-Net (reproduced)            & \pmsd{97.30}{0.70} & \pmsd{98.10}{0.48} & \pmsd{92.43}{0.17} & \pmsd{94.11}{0.55} & \pmsd{87.50}{0.49} & \pmsd{89.66}{0.25} \\
+MMPC-Net + cosine (control)      & \textbf{\pmsd{98.13}{0.65}} & \textbf{\pmsd{99.13}{0.36}} & \pmsd{94.33}{0.09} & \pmsd{96.22}{0.45} & \pmsd{90.99}{0.27} & \pmsd{93.23}{0.17} \\
+CAPS-Net (ours)                  & \pmsd{98.03}{0.55} & \pmsd{98.97}{0.36} & \textbf{\pmsd{94.56}{0.16}} & \textbf{\pmsd{96.40}{0.25}} & \textbf{\pmsd{91.18}{0.23}} & \textbf{\pmsd{93.42}{0.07}} \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{Our runs, best evaluated epoch (selected on the test set, optimistic)}} \\
+MMPC-Net (reproduced)            & \pmsd{98.06}{0.52} & \pmsd{98.97}{0.50} & \pmsd{93.32}{0.12} & \pmsd{95.67}{0.18} & \pmsd{89.36}{0.29} & \pmsd{91.59}{0.16} \\
+MMPC-Net + cosine (control)      & \textbf{\pmsd{98.35}{0.52}} & \textbf{\pmsd{99.44}{0.36}} & \pmsd{94.52}{0.08} & \pmsd{96.34}{0.36} & \pmsd{91.13}{0.37} & \pmsd{93.30}{0.08} \\
+CAPS-Net (ours)                  & \textbf{\pmsd{98.35}{0.45}} & \pmsd{99.21}{0.50} & \textbf{\pmsd{94.74}{0.15}} & \textbf{\pmsd{96.46}{0.23}} & \textbf{\pmsd{91.33}{0.36}} & \textbf{\pmsd{93.44}{0.09}} \\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{0.86\textwidth}{\scriptsize Published values come from different implementations and protocols and were not re-run by us. Our values are mean\,$\pm$\,sample standard deviation over seeds 0--2, all trained on the same GPU type (NVIDIA T4); test-set sizes are 1\,050, 420, 8\,000, 5\,000, 28\,350, and 25\,200 images. Bold marks the best value within each block of rows.}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig_test_curves}
+\caption{Test OA of the fused prediction during training, mean over three seeds (lines) and range over seeds (shaded). With a constant learning rate the reproduced MMPC-Net peaks early and drifts down; both cosine-scheduled models keep improving until the end, so their final and best epochs nearly coincide.}
+\label{fig:curves}
+\end{figure*}
+
+\subsection{Reproducing MMPC-Net}
+Table~\ref{tab:main} compares our runs with published results. The reproduced MMPC-Net stays below the published OA in every setting, by 1.56 and 1.68 points on UCM, 2.95 and 3.41 points on AID, and 5.25 and 5.22 points on NWPU-RESISC45 at the final epoch. Even the test-selected best epoch leaves gaps of 0.80 to 3.39 points. The gap grows with the difficulty of the dataset. We cannot attribute it to a single cause; candidates are the decisions that Table~\ref{tab:audit} had to fill in, a different reporting convention, and split variance. A broken data or evaluation path is unlikely: in the pipeline check of Section~\ref{sec:selection}, a plain ResNet-50 reached 96.48\% test OA on UCM at a 50\% training ratio after only 30 epochs once its backbone rate was reduced, against 86.86\% with the literal optimizer setting.
+
+\subsection{CAPS-Net Versus MMPC-Net}
+CAPS-Net raises the final-epoch OA in every setting, by $+0.73$ (UCM, 50\%), $+0.87$ (UCM, 80\%), $+2.13$ (AID, 20\%), $+2.29$ (AID, 50\%), $+3.68$ (NWPU-RESISC45, 10\%), and $+3.76$ points (NWPU-RESISC45, 20\%), and it lowers the standard deviation over seeds in all six settings. The gap to the published MMPC-Net figures shrinks to between 0.81 and 1.57 points. Fig.~\ref{fig:curves} shows where much of the difference comes from: under the constant rate the reproduced model reaches its best accuracy early and then drifts down by up to about 2 points, whereas both cosine-scheduled models improve until the last epochs. For CAPS-Net the final and best-epoch OA differ by at most 0.32 points, so the choice between the two reporting conventions hardly matters once the learning rate is annealed. AA follows OA closely; for CAPS-Net it is 98.03\%, 98.97\%, 94.24\%, 96.18\%, 91.18\%, and 93.42\% in the six settings (AA equals OA on the class-balanced UCM and NWPU-RESISC45 test sets).
+
+\subsection{Contribution of Each Change}
+The schedule-only control in Table~\ref{tab:main} recovers most of the improvement. Averaged over the 18 paired runs, the cosine schedule adds 2.16 points and the full CAPS-Net adds 2.24 points. The difference between the two, which is the effect of ICS, depends on the dataset. On AID and NWPU-RESISC45, CAPS-Net is ahead of the control by 0.18 to 0.22 points on average and is better or tied in all 12 paired runs. On UCM it is behind by 0.10 and 0.16 points, which corresponds to one test image or less, since one image is worth 0.10 points at the 50\% ratio and 0.24 points at the 80\% ratio. UCM appears saturated for this backbone, whereas the larger datasets still benefit from better shallow heads.
+
+\begin{table}[!t]
+\caption{Ablation on NWPU-RESISC45 at a 10\% Training Ratio (OA, \%)}
+\label{tab:ablation}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Model}} & \textbf{Publ.} & \multicolumn{2}{c}{\textbf{Ours, seed 0}} & \textbf{Ours, 3 seeds} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-5}
+ & \cite{li2024mmpc} & final & best\,(epoch) & final \\
+\midrule
+ResNet-50 & 90.25 & 82.50 & 87.27\,(180) & -- \\
+ResNet-50 + MM & 91.36 & 88.52 & 89.74\,(140) & -- \\
+ResNet-50 + PL & 89.81 & 89.35 & 90.05\,(60) & -- \\
+MMPC-Net (MM + PL) & 92.75 & 88.03 & 89.58\,(60) & \pmsd{87.50}{0.49} \\
+\quad + cosine LR & -- & 91.29 & 91.56\,(190) & \pmsd{90.99}{0.27} \\
+\quad + cosine LR + ICS & -- & \textbf{91.43} & \textbf{91.74}\,(190) & \textbf{\pmsd{91.18}{0.23}} \\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{\columnwidth}{\scriptsize MM: multigranularity views with stage-wise heads. PL: progressive contrastive loss; without MM it is computed between four independently augmented intact views. The first four rows use a constant learning rate; the last row is CAPS-Net.}
+\end{table}
+
+\subsection{Ablation on NWPU-RESISC45}
+Table~\ref{tab:ablation} repeats the ablation of~\cite{li2024mmpc} for seed 0. Multigranularity views help a plain ResNet-50 substantially, by 6.02 points at the final epoch. Adding the progressive contrastive loss on top of them, however, does not help at the final epoch ($-0.49$ points) and hardly changes the best epoch, and the contrastive loss alone gives the highest final OA among the constant-rate variants. The published ordering is therefore not reproduced under a constant learning rate. With one seed for the first three rows, differences below about one point should not be over-interpreted; the three-seed standard deviation of the full model is 0.49 points. The cosine schedule lifts the full model by 3.26 points for this seed, more than any architectural difference in the table.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig_per_stage}
+\caption{Final-epoch OA of each stage head (S1--S4) evaluated alone on intact test images, and of the fused prediction~\eqref{eq:infer}, mean over three seeds. ICS mainly strengthens the shallow heads, which MMPC-Net trains only on shuffled views.}
+\label{fig:stages}
+\end{figure*}
+
+\subsection{Behavior of the Stage Heads}
+Fig.~\ref{fig:stages} shows the OA of each head on intact test images. Under MMPC-Net the first head is weak, so giving it the same weight as the deeper heads in~\eqref{eq:infer} is questionable. Compared with the schedule-only control, ICS raises the first-stage OA by 4.21 to 8.26 points and the second-stage OA by 0.08 to 1.43 points, while the third and fourth heads change by less than 0.3 points. The fused OA moves much less than the first head because the deeper heads dominate the average. Averaging logits instead of probabilities changes the fused OA by at most 0.26 points, and leaving out the first head changes it by at most 0.41 points. We also re-estimated the BatchNorm~\cite{ioffe2015bn} statistics of the backbone on intact training images after training; this never raised OA by more than 0.05 points, so the weak shallow heads are not explained by statistics collected on shuffled views.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{fig_perclass_nwpu10}
+\caption{Change in per-class recall from the reproduced MMPC-Net to CAPS-Net on NWPU-RESISC45 at a 10\% training ratio, mean over three seeds, sorted. Green bars mark classes on which CAPS-Net is better, blue bars classes on which MMPC-Net is better.}
+\label{fig:perclass}
+\end{figure*}
+
+\subsection{Per-Class Behavior}
+Fig.~\ref{fig:perclass} shows the change in per-class recall on NWPU-RESISC45 at a 10\% training ratio. CAPS-Net improves 39 of the 45 classes. The largest gains are on dense residential ($+14.9$ points), palace ($+11.0$), sparse residential ($+10.9$), intersection ($+8.4$), and beach ($+8.0$), several of which are defined by the arrangement of objects rather than by texture alone. The largest loss is on medium residential ($-7.5$), which competes with the dense and sparse residential classes; together with the gains on those two classes, this suggests that part of the residential confusion moved rather than disappeared. Palace (62.4\%) and church (74.7\%) remain the hardest classes for CAPS-Net.
+
+\subsection{Comparison With Published Methods}
+Table~\ref{tab:main} also lists eight methods as reported in~\cite{li2024mmpc}. These numbers come from different implementations and, in most cases, from an unstated choice between final-epoch and best-epoch reporting, so they are not directly comparable with our final-epoch means. With that caveat, CAPS-Net is on par with several CNN-based methods on AID and NWPU-RESISC45; for example, it matches CFDNN on AID at 20\% (94.56\%) and on NWPU-RESISC45 at 10\% (91.18\% against 91.17\%). It remains below the best published results, in particular those of MGS-Net and of MMPC-Net itself.
+
+\begin{table}[!t]
+\caption{Paired Significance Tests on Final-Epoch OA}
+\label{tab:stats}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.0pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{\textbf{CAPS-Net $-$ MMPC-Net}} & \multicolumn{2}{c}{\textbf{CAPS-Net $-$ control}} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-6}
+\textbf{Setting} & per seed & mean\,$\pm$\,SD & $p_{\mathrm{Holm}}$ & mean & $p$ \\
+\midrule
+UCM 50\%  & {\scriptsize +0.67, +0.57, +0.95} & \pmsd{+0.73}{0.20} & 0.047 & $-0.10$ & 0.423 \\
+UCM 80\%  & {\scriptsize +1.43, +0.71, +0.48} & \pmsd{+0.87}{0.50} & 0.093 & $-0.16$ & 0.184 \\
+AID 20\%  & {\scriptsize +2.27, +2.01, +2.09} & \pmsd{+2.13}{0.14} & 0.007 & $+0.22$ & 0.030 \\
+AID 50\%  & {\scriptsize +2.08, +2.10, +2.70} & \pmsd{+2.29}{0.35} & 0.023 & $+0.18$ & 0.309 \\
+NWPU 10\% & {\scriptsize +3.40, +3.93, +3.71} & \pmsd{+3.68}{0.26} & 0.007 & $+0.18$ & 0.100 \\
+NWPU 20\% & {\scriptsize +3.91, +3.86, +3.52} & \pmsd{+3.76}{0.21} & 0.006 & $+0.20$ & 0.089 \\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{\columnwidth}{\scriptsize Differences in OA points. Per setting: two-sided paired $t$-test over the three seeds ($p_{\mathrm{Holm}}$: Holm-corrected over the six settings; last column uncorrected). Pooled over all 18 pairs (exact two-sided Wilcoxon signed-rank test): CAPS-Net $-$ MMPC-Net, 18 of 18 positive, $W=0$, $p=7.6\times10^{-6}$; CAPS-Net $-$ control, 12 positive, 4 negative, 2 tied, $p=0.12$.}
+\end{table}
+
+\subsection{Statistical Significance}
+Table~\ref{tab:stats} tests whether the gains of CAPS-Net over the reproduced MMPC-Net exceed the run-to-run variation. Within each setting we apply a two-sided paired $t$-test to the three per-seed differences and correct the six $p$-values with the Holm procedure~\cite{holm1979}. Across settings we apply the exact two-sided Wilcoxon signed-rank test~\cite{wilcoxon1945} to all 18 paired differences, as recommended for comparisons over several data sets~\cite{demsar2006}. All 18 differences are positive ($W=0$, $p=7.6\times10^{-6}$). Per setting, the paired $t$-statistics with two degrees of freedom range from 3.05 (UCM, 80\%) to 30.54 (NWPU-RESISC45, 20\%), and the improvement is significant at the 5\% level after correction on AID and NWPU-RESISC45 (adjusted $p\le0.023$) and on UCM at 50\% (adjusted $p=0.047$), but not on UCM at 80\% (adjusted $p=0.093$), where one test image is worth 0.24 points. The schedule-only control is also better than MMPC-Net in all 18 pairs. The comparison between CAPS-Net and the control, which isolates ICS, is not significant over all 18 pairs (Wilcoxon $p=0.12$). Restricted to AID and NWPU-RESISC45, CAPS-Net is better in all 11 untied pairs (sign test $p=0.001$), but this subgroup was examined after seeing the data and needs confirmation with more seeds.
+
+\subsection{Computational Cost}
+ICS and the schedule leave the inference network unchanged: 30.77\,M parameters for 45 classes and one forward pass of the intact image, the same as MMPC-Net. On the T4 GPU, a CAPS-Net run took on average between 41.6 minutes (UCM, 50\%) and 269.9 minutes (NWPU-RESISC45, 20\%) of wall-clock time including periodic evaluation, 1\% to 9\% longer than the corresponding MMPC-Net run.
+
+% ======================================================================
+\section{Limitations}\label{sec:limits}
+% ======================================================================
+Several limitations qualify these results. First, we do not close the gap to the published MMPC-Net figures, and without the original code we cannot tell which of the decisions in Table~\ref{tab:audit}, if any, explains it. Second, three seeds per setting give tests with little power, and the UCM differences amount to a few test images. Third, hyperparameters and components were selected with 30-epoch runs on a single split of one dataset, so a component that helps only late in training or on other data could have been rejected; the validation gain that kept ICS amounted to four of 630 images. Fourth, the ablation in Table~\ref{tab:ablation} uses one seed, and full-length test runs of the rejected components were not completed. Fifth, all runs used one GPU type without deterministic kernels. Finally, we did not study visual explanations such as the Grad-CAM maps shown in~\cite{li2024mmpc}.
+
+% ======================================================================
+\section{Conclusion}\label{sec:conclusion}
+% ======================================================================
+We proposed CAPS-Net, a consistency-aware progressive supervision network for remote sensing image scene classification. It keeps the multigranularity views and the progressive contrastive loss of MMPC-Net, additionally trains the shallow classification heads on intact-view features, and anneals the learning rate, while leaving the inference network unchanged. Against a documented reimplementation of MMPC-Net, evaluated at the final epoch over three random splits per setting, CAPS-Net improved OA in all 18 paired runs, by 0.73 to 3.76 points per setting. Most of the gain comes from the learning-rate schedule; intact-view supervision mainly strengthens the shallow heads, which in the baseline are weak on intact images because they never see one during training, and adds a small further gain on the larger datasets. Neither the baseline (87.50\% to 98.10\% OA) nor CAPS-Net reaches the accuracies published for MMPC-Net, and the open decisions listed in Table~\ref{tab:audit} are one possible source of this difference. We hope that this list and the paired evaluation protocol will make future comparisons of multigranularity contrastive methods easier to interpret.
+
+\section*{Acknowledgment}
+% Add supervisors, funding sources or institutional support here if applicable.
+The experiments were run on GPUs provided by Google Colaboratory.
+
+\begin{thebibliography}{00}
+\bibitem{cheng2017nwpu} G. Cheng, J. Han, and X. Lu, ``Remote sensing image scene classification: Benchmark and state of the art,'' \textit{Proc. IEEE}, vol. 105, no. 10, pp. 1865--1883, Oct. 2017.
+\bibitem{cheng2020survey} G. Cheng, X. Xie, J. Han, L. Guo, and G.-S. Xia, ``Remote sensing image scene classification meets deep learning: Challenges, methods, benchmarks, and opportunities,'' \textit{IEEE J. Sel. Topics Appl. Earth Observ. Remote Sens.}, vol. 13, pp. 3735--3756, 2020.
+\bibitem{nogueira2017} K. Nogueira, O. A. B. Penatti, and J. A. dos Santos, ``Towards better exploiting convolutional neural networks for remote sensing scene classification,'' \textit{Pattern Recognit.}, vol. 61, pp. 539--556, Jan. 2017.
+\bibitem{he2016resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2016, pp. 770--778.
+\bibitem{chen2023efcomff} J. Chen, J. Yi, A. Chen, and Z. Jin, ``EFCOMFF-Net: A multiscale feature fusion architecture with enhanced feature correlation for remote sensing image scene classification,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 61, 2023, Art. no. 5604917.
+\bibitem{deng2022cfdnn} P. Deng, H. Huang, and K. Xu, ``A deep neural network combined with context features for remote sensing scene classification,'' \textit{IEEE Geosci. Remote Sens. Lett.}, vol. 19, pp. 1--5, 2022.
+\bibitem{wang2022ranet} X. Wang, L. Duan, C. Ning, and H. Zhou, ``Relation-attention networks for remote sensing scene classification,'' \textit{IEEE J. Sel. Topics Appl. Earth Observ. Remote Sens.}, vol. 15, pp. 422--439, 2022.
+\bibitem{hou2023csca} Y.-E. Hou, K. Yang, L. Dang, and Y. Liu, ``Contextual spatial-channel attention network for remote sensing scene classification,'' \textit{IEEE Geosci. Remote Sens. Lett.}, vol. 20, pp. 1--5, 2023.
+\bibitem{ma2022gan} A. Ma, N. Yu, Z. Zheng, Y. Zhong, and L. Zhang, ``A supervised progressive growing generative adversarial network for remote sensing image scene classification,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 60, 2022, Art. no. 5618818.
+\bibitem{yang2023sagn} Y. Yang, X. Tang, Y.-M. Cheung, X. Zhang, and L. Jiao, ``SAGN: Semantic-aware graph network for remote sensing scene classification,'' \textit{IEEE Trans. Image Process.}, vol. 32, pp. 1011--1025, 2023.
+\bibitem{liu2021swin} Z. Liu \textit{et al.}, ``Swin transformer: Hierarchical vision transformer using shifted windows,'' in \textit{Proc. IEEE/CVF Int. Conf. Comput. Vis. (ICCV)}, 2021, pp. 10012--10022.
+\bibitem{tang2022emtcal} X. Tang, M. Li, J. Ma, X. Zhang, F. Liu, and L. Jiao, ``EMTCAL: Efficient multiscale transformer and cross-level attention learning for remote sensing scene classification,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 60, 2022, Art. no. 5626915.
+\bibitem{chen2020simclr} T. Chen, S. Kornblith, M. Norouzi, and G. Hinton, ``A simple framework for contrastive learning of visual representations,'' in \textit{Proc. Int. Conf. Mach. Learn. (ICML)}, 2020, pp. 1597--1607.
+\bibitem{he2020moco} K. He, H. Fan, Y. Wu, S. Xie, and R. Girshick, ``Momentum contrast for unsupervised visual representation learning,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2020, pp. 9729--9738.
+\bibitem{zhao2023emsc} Y. Zhao, J. Liu, J. Yang, and Z. Wu, ``EMSCNet: Efficient multisample contrastive network for remote sensing image scene classification,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 61, 2023, Art. no. 5605814.
+\bibitem{geng2023fbcl} J. Geng, B. Xue, and W. Jiang, ``Foreground-background contrastive learning for few-shot remote sensing image scene classification,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 61, 2023, Art. no. 5614112.
+\bibitem{li2024mmpc} S. Li, M. Dai, and B. Li, ``MMPC-Net: Multigranularity and multiscale progressive contrastive learning neural network for remote sensing image scene classification,'' \textit{IEEE Geosci. Remote Sens. Lett.}, vol. 21, 2024, Art. no. 2502505, doi: 10.1109/LGRS.2024.3392214.
+\bibitem{pineau2021} J. Pineau \textit{et al.}, ``Improving reproducibility in machine learning research (a report from the NeurIPS 2019 reproducibility program),'' \textit{J. Mach. Learn. Res.}, vol. 22, no. 164, pp. 1--20, 2021.
+\bibitem{xia2017aid} G.-S. Xia \textit{et al.}, ``AID: A benchmark data set for performance evaluation of aerial scene classification,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 55, no. 7, pp. 3965--3981, Jul. 2017.
+\bibitem{wang2023mgs} J. Wang, W. Li, M. Zhang, R. Tao, and J. Chanussot, ``Remote-sensing scene classification via multistage self-guided separation network,'' \textit{IEEE Trans. Geosci. Remote Sens.}, vol. 61, 2023, Art. no. 5615312.
+\bibitem{khosla2020supcon} P. Khosla \textit{et al.}, ``Supervised contrastive learning,'' in \textit{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 33, 2020, pp. 18661--18673.
+\bibitem{chen2019dcl} Y. Chen, Y. Bai, W. Zhang, and T. Mei, ``Destruction and construction learning for fine-grained image recognition,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019, pp. 5157--5166.
+\bibitem{du2020pmg} R. Du \textit{et al.}, ``Fine-grained visual classification via progressive multi-granularity training of jigsaw patches,'' in \textit{Proc. Eur. Conf. Comput. Vis. (ECCV)}, 2020, pp. 153--168.
+\bibitem{lee2015dsn} C.-Y. Lee, S. Xie, P. Gallagher, Z. Zhang, and Z. Tu, ``Deeply-supervised nets,'' in \textit{Proc. Int. Conf. Artif. Intell. Statist. (AISTATS)}, 2015, pp. 562--570.
+\bibitem{loshchilov2017sgdr} I. Loshchilov and F. Hutter, ``SGDR: Stochastic gradient descent with warm restarts,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2017.
+\bibitem{he2019bag} T. He, Z. Zhang, H. Zhang, Z. Zhang, J. Xie, and M. Li, ``Bag of tricks for image classification with convolutional neural networks,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2019, pp. 558--567.
+\bibitem{liu2018coordconv} R. Liu \textit{et al.}, ``An intriguing failing of convolutional neural networks and the CoordConv solution,'' in \textit{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2018, pp. 9605--9616.
+\bibitem{kendall2018} A. Kendall, Y. Gal, and R. Cipolla, ``Multi-task learning using uncertainty to weigh losses for scene geometry and semantics,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2018, pp. 7482--7491.
+\bibitem{yang2010ucm} Y. Yang and S. Newsam, ``Bag-of-visual-words and spatial extensions for land-use classification,'' in \textit{Proc. 18th SIGSPATIAL Int. Conf. Adv. Geogr. Inf. Syst.}, 2010, pp. 270--279.
+\bibitem{paszke2019pytorch} A. Paszke \textit{et al.}, ``PyTorch: An imperative style, high-performance deep learning library,'' in \textit{Proc. Adv. Neural Inf. Process. Syst. (NeurIPS)}, 2019, pp. 8024--8035.
+\bibitem{deng2009imagenet} J. Deng, W. Dong, R. Socher, L.-J. Li, K. Li, and L. Fei-Fei, ``ImageNet: A large-scale hierarchical image database,'' in \textit{Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2009, pp. 248--255.
+\bibitem{kingma2015adam} D. P. Kingma and J. Ba, ``Adam: A method for stochastic optimization,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2015.
+\bibitem{micikevicius2018} P. Micikevicius \textit{et al.}, ``Mixed precision training,'' in \textit{Proc. Int. Conf. Learn. Represent. (ICLR)}, 2018.
+\bibitem{ioffe2015bn} S. Ioffe and C. Szegedy, ``Batch normalization: Accelerating deep network training by reducing internal covariate shift,'' in \textit{Proc. Int. Conf. Mach. Learn. (ICML)}, 2015, pp. 448--456.
+\bibitem{holm1979} S. Holm, ``A simple sequentially rejective multiple test procedure,'' \textit{Scand. J. Statist.}, vol. 6, no. 2, pp. 65--70, 1979.
+\bibitem{wilcoxon1945} F. Wilcoxon, ``Individual comparisons by ranking methods,'' \textit{Biometrics Bull.}, vol. 1, no. 6, pp. 80--83, Dec. 1945.
+\bibitem{demsar2006} J. Dem\v{s}ar, ``Statistical comparisons of classifiers over multiple data sets,'' \textit{J. Mach. Learn. Res.}, vol. 7, pp. 1--30, 2006.
+\end{thebibliography}
+
+\end{document}

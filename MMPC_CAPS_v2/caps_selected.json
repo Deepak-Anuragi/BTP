@@ -1,0 +1,34 @@
+{
+  "overrides": {
+    "scheduler": "cosine",
+    "ics_weight": 0.5
+  },
+  "history": [
+    {
+      "component": "D_cos (base)",
+      "val_OA": 89.84127044677734,
+      "kept": true
+    },
+    {
+      "component": "H_caps_ics",
+      "val_OA": 90.47619104385376,
+      "kept": true
+    },
+    {
+      "component": "E_caps_prpe",
+      "val_OA": 89.04761672019958,
+      "kept": false
+    },
+    {
+      "component": "F_caps_capcl",
+      "val_OA": 89.84127044677734,
+      "kept": false
+    },
+    {
+      "component": "U_caps_uncert",
+      "val_OA": 88.41269612312317,
+      "kept": false
+    }
+  ],
+  "note": "selected on NWPU-10 VAL, 30 epochs"
+}
